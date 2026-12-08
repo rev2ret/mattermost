@@ -363,6 +363,16 @@ func (a *App) UpsertPropertyValues(rctx request.CTX, values []*model.PropertyVal
 		}
 	}
 
+	if objectType == model.PropertyFieldObjectTypePost && targetID != "" {
+		post, postErr := a.GetSinglePost(rctx, targetID, false)
+		if postErr != nil {
+			return nil, postErr
+		}
+		if guardErr := a.runGuardedPropertyValuesWillBeUpserted(rctx, post.ChannelId, values); guardErr != nil {
+			return nil, guardErr
+		}
+	}
+
 	previous := a.previousPropertyValues(rctx, groupID, values)
 
 	result, err := a.Srv().propertyService.UpsertPropertyValues(rctx, values)

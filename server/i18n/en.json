@@ -7791,6 +7791,11 @@
     "description": "API validation error when a channel guard registration is missing the channel ID."
   },
   {
+    "id": "app.channel_guard.register_bulk.app_error",
+    "translation": "Unable to register channel guards.",
+    "description": "API error returned when a plugin's bulk RegisterChannelGuards request fails; 'channel guard' is a plugin hook that protects a channel."
+  },
+  {
     "id": "app.channel_guard.unregister.app_error",
     "translation": "Unable to unregister the channel guard.",
     "description": "API error returned when removing a plugin's channel guard fails."
@@ -7799,6 +7804,11 @@
     "id": "app.channel_guard.unregister.empty_channel.app_error",
     "translation": "Channel ID is required to unregister a channel guard.",
     "description": "API validation error when a channel guard removal request is missing the channel ID."
+  },
+  {
+    "id": "app.channel_guard.unregister_bulk.app_error",
+    "translation": "Unable to unregister channel guards.",
+    "description": "API error returned when a plugin's bulk UnregisterChannelGuards request fails."
   },
   {
     "id": "app.channel_member_history.log_join_event.internal_error",
@@ -11028,6 +11038,11 @@
     "description": "Internal error during notification processing when the team of a deleted post cannot be loaded."
   },
   {
+    "id": "app.post.delete_post.rejected_by_plugin",
+    "translation": "Post deletion rejected by plugin: {{.Reason}}",
+    "description": "API error returned when a plugin blocks deleting a post; {{.Reason}} is the explanation supplied by the plugin."
+  },
+  {
     "id": "app.post.get.app_error",
     "translation": "Unable to get the post.",
     "description": "Generic API error when the server fails to fetch a post (message) from the database."
@@ -11146,6 +11161,11 @@
     "id": "app.post.overwrite.app_error",
     "translation": "Unable to overwrite the Post.",
     "description": "API error shown when overwriting an existing post ('Post' = chat message) in the database fails."
+  },
+  {
+    "id": "app.post.patch_post.pin_rejected_by_plugin",
+    "translation": "Post pin change rejected by plugin: {{.Reason}}",
+    "description": "API error returned when a plugin blocks pinning or unpinning a post; {{.Reason}} is the explanation supplied by the plugin."
   },
   {
     "id": "app.post.permanent_delete_by_channel.app_error",
@@ -12067,6 +12087,11 @@
     "description": "API error when the target type of a property field (e.g. user vs post) differs from the object type given in the upsert request."
   },
   {
+    "id": "app.property_value.upsert.rejected_by_plugin",
+    "translation": "Property value update rejected by plugin: {{.Reason}}",
+    "description": "API error returned when a plugin blocks writing property values on a post; {{.Reason}} is the explanation supplied by the plugin."
+  },
+  {
     "id": "app.property_value.upsert_many.app_error",
     "translation": "Unable to upsert property values.",
     "description": "API error returned when a bulk upsert (create-or-update) of property values fails."
@@ -12087,6 +12112,11 @@
     "description": "API error (403) when a user tries to change or clear an attribute value whose field allows it to be set only once, and it has already been set."
   },
   {
+    "id": "app.reaction.delete.rejected_by_plugin",
+    "translation": "Reaction removal rejected by plugin: {{.Reason}}",
+    "description": "API error returned when a plugin blocks removing a reaction from a post; {{.Reason}} is the explanation supplied by the plugin."
+  },
+  {
     "id": "app.reaction.delete_all_with_emoji_name.get_reactions.app_error",
     "translation": "Unable to get all reactions with this emoji name.",
     "description": "API error returned when the server cannot list the reactions using a given emoji while deleting a custom emoji and its reactions."
@@ -12100,6 +12130,11 @@
     "id": "app.reaction.get_for_post.app_error",
     "translation": "Unable to get reactions for post.",
     "description": "API error returned when loading the emoji reactions on a post fails."
+  },
+  {
+    "id": "app.reaction.save.rejected_by_plugin",
+    "translation": "Reaction rejected by plugin: {{.Reason}}",
+    "description": "API error returned when a plugin blocks adding a reaction to a post; {{.Reason}} is the explanation supplied by the plugin."
   },
   {
     "id": "app.reaction.save.save.app_error",
@@ -17528,6 +17563,11 @@
     "id": "model.channel.is_valid.header.app_error",
     "translation": "Invalid header.",
     "description": "Validation error when a channel's header text fails validation (e.g. too long); 'header' is the text shown at the top of a channel."
+  },
+  {
+    "id": "model.channel.is_valid.hidden_from_channel_list.app_error",
+    "translation": "Only open or private channels can be hidden from the channel list.",
+    "description": "Channel validation error when HiddenFromChannelList is set on a non-O/P channel type."
   },
   {
     "id": "model.channel.is_valid.id.app_error",
