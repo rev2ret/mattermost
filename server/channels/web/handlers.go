@@ -152,14 +152,6 @@ func generateDevCSP(c Context) string {
 	return " " + strings.Join(devCSP, " ")
 }
 
-func (h Handler) basicSecurityChecks(c *Context, w http.ResponseWriter, r *http.Request) {
-	maxURLCharacters := *c.App.Config().ServiceSettings.MaximumURLLength
-	if len(r.RequestURI) > maxURLCharacters {
-		c.Err = model.NewAppError("basicSecurityChecks", "basic_security_check.url.too_long_error", nil, "", http.StatusRequestURITooLong)
-		return
-	}
-}
-
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w = newWrappedWriter(w)
 	now := time.Now()
@@ -219,12 +211,6 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	c.Params = ParamsFromRequest(r)
 	c.Logger = c.App.Log()
-
-	h.basicSecurityChecks(c, w, r)
-	if c.Err != nil {
-		h.handleContextError(c, w, r)
-		return
-	}
 
 	var maxBytes int64
 	if h.FileAPI {
@@ -354,7 +340,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if c.App.ChannelAccessEnforcementActive() {
 		c.AppContext = app.WithChannelAccessMemo(c.AppContext)
 	}
-	c.App.ProcessSessionAttributesRequest(c.AppContext, r)
+	c.AppContext = c.App.ProcessSessionAttributesRequest(c.AppContext, r)
 
 	if c.Err == nil && c.AppContext.Session().IsScoped() && !h.allowsScopedSession(c.AppContext.Session()) {
 		c.Err = NewScopedSessionOutOfScopeError("ServeHTTP")
@@ -391,6 +377,16 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.Err = model.NewAppError("", "api.context.local_origin_required.app_error", nil, "LocalOriginRequired", http.StatusUnauthorized)
 		}
 	}
+
+	// net/http only cleans up multipart temp files for the request it created,
+	// and the router hands handlers a copy, so remove them here.
+	defer func() {
+		if r.MultipartForm != nil {
+			if err := r.MultipartForm.RemoveAll(); err != nil {
+				c.Logger.Warn("Failed to remove temporary multipart files", mlog.Err(err))
+			}
+		}
+	}()
 
 	if c.Err == nil {
 		h.HandleFunc(c, w, r)

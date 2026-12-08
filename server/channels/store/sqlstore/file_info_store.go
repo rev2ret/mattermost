@@ -4,6 +4,8 @@
 package sqlstore
 
 import (
+	"cmp"
+	"context"
 	"database/sql"
 	"fmt"
 	"regexp"
@@ -291,9 +293,7 @@ func (fs SqlFileInfoStore) GetWithOptions(page, perPage int, opt *model.GetFileI
 		query = query.Where("(FileInfo.Content IS NULL OR FileInfo.Content = '')")
 	}
 
-	if opt.SortBy == "" {
-		opt.SortBy = model.FileinfoSortByCreated
-	}
+	opt.SortBy = cmp.Or(opt.SortBy, model.FileinfoSortByCreated)
 	sortDirection := "ASC"
 	if opt.SortDescending {
 		sortDirection = "DESC"
@@ -572,16 +572,16 @@ func (fs SqlFileInfoStore) Search(rctx request.CTX, paramsList []*model.SearchPa
 	scopedChannels := paramsList[0].ScopedChannels
 	query := fs.getQueryBuilder().
 		Select(fs.queryFields...).
-		From("FileInfo").
-		LeftJoin("Channels as C ON C.Id=FileInfo.ChannelId")
+		From("FileInfo")
 	if scopedChannels == nil {
-		query = query.LeftJoin("ChannelMembers as CM ON C.Id=CM.ChannelId")
+		query = query.
+			LeftJoin("Channels as C ON C.Id=FileInfo.ChannelId").
+			LeftJoin("ChannelMembers as CM ON C.Id=CM.ChannelId")
 	} else {
-		scopedSQL, scopedArgs, err := sessionScopeChannelIDsQuery(fs.getSubQueryBuilder(), scopedChannels).ToSql()
-		if err != nil {
-			return nil, errors.Wrap(err, "file_info_search_scope_tosql")
-		}
-		query = query.Where(fmt.Sprintf("C.Id IN (%s)", scopedSQL), scopedArgs...)
+		query = query.
+			Join("Channels as C ON C.Id=FileInfo.ChannelId").
+			Join("Teams as scope_team ON scope_team.Id=C.TeamId")
+		query = applySessionScopeChannelFilter(query, "C", "scope_team", teamId, scopedChannels)
 	}
 	query = query.
 		Where(sq.Eq{"FileInfo.DeleteAt": 0}).
@@ -809,7 +809,7 @@ func (fs SqlFileInfoStore) RestoreForPostByIds(rctx request.CTX, postId string, 
 }
 
 func (fs SqlFileInfoStore) RefreshFileStats() error {
-	ctx, cancel := fs.analyticsContext()
+	ctx, cancel := fs.analyticsContext(context.Background())
 	defer cancel()
 
 	// CONCURRENTLY is not used deliberately because as per Postgres docs,
