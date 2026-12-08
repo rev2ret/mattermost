@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -362,34 +363,46 @@ func (c *eventBusTestClock) advance(d time.Duration) {
 	c.offset.Add(int64(d))
 }
 
-// eventBusTestMetrics is a metrics mock that counts the event bus calls by their arguments.
+// eventBusTestMetrics is a metrics mock that counts the event bus calls by their string arguments.
 type eventBusTestMetrics struct {
 	mock   *mocks.MetricsInterface
 	mu     sync.Mutex
 	counts map[string]int
 }
 
+// eventBusMetricMethods are the event bus methods of einterfaces.MetricsInterface and their
+// argument counts.
+var eventBusMetricMethods = map[string]int{
+	"IncrementPluginEventEmit":          2,
+	"IncrementPluginEventDelivery":      2,
+	"IncrementPluginEventDrop":          3,
+	"IncrementPluginEventTimeout":       2,
+	"IncrementPluginEventRefusal":       2,
+	"IncrementPluginEventActionCall":    4,
+	"ObservePluginEventQueueWait":       2,
+	"ObservePluginEventDeliveryLatency": 3,
+	"SetPluginEventQueueDepth":          2,
+	"SetPluginEventStuckCalls":          2,
+	"ResetPluginEventSubscriber":        1,
+}
+
 func newEventBusTestMetrics() *eventBusTestMetrics {
 	m := &eventBusTestMetrics{mock: &mocks.MetricsInterface{}, counts: map[string]int{}}
-	for method, args := range map[string]int{
-		"IncrementPluginEventEmit":     1,
-		"IncrementPluginEventDelivery": 1,
-		"IncrementPluginEventDrop":     2,
-		"IncrementPluginEventTimeout":  1,
-		"IncrementPluginEventRefusal":  1,
-	} {
+	for method, args := range eventBusMetricMethods {
 		matchers := make([]any, args)
 		for i := range matchers {
 			matchers[i] = mock.Anything
 		}
 		m.mock.On(method, matchers...).Run(func(call mock.Arguments) {
 			key := method
-			for i := range call {
-				key += ":" + call.String(i)
+			for _, arg := range call {
+				if s, ok := arg.(string); ok {
+					key += ":" + s
+				}
 			}
 			m.mu.Lock()
+			defer m.mu.Unlock()
 			m.counts[key]++
-			m.mu.Unlock()
 		}).Maybe()
 	}
 	return m
@@ -601,7 +614,7 @@ func TestPluginEventBus(t *testing.T) {
 	t.Run("a tampered cause is refused", func(t *testing.T) {
 		_, err := subscriberAPI.ExecuteAction(createItem("x", ""), "x"+rootCause())
 		require.ErrorIs(t, err, model.ErrEventCauseInvalid)
-		assert.Positive(t, metrics.count("IncrementPluginEventRefusal", "cause"))
+		assert.Positive(t, metrics.count("IncrementPluginEventRefusal", eventSubscriberID, "cause"))
 	})
 
 	t.Run("a loop between two plugins stops at the depth limit", func(t *testing.T) {
@@ -617,7 +630,7 @@ func TestPluginEventBus(t *testing.T) {
 		}
 		_, beyond := readPluginRecord[model.EventDelivery](t, th, eventSubscriberID, fmt.Sprintf("loop_hop_%d", eventBusTestLimits.MaxDepth))
 		assert.False(t, beyond, "no delivery is made past the depth limit")
-		assert.Equal(t, 1, metrics.count("IncrementPluginEventRefusal", "depth"))
+		assert.Equal(t, 1, metrics.count("IncrementPluginEventRefusal", eventPublisherID, "depth"))
 	})
 
 	t.Run("a fan-out stops when the trace emit budget is spent", func(t *testing.T) {
@@ -627,7 +640,7 @@ func TestPluginEventBus(t *testing.T) {
 		assert.Equal(t, eventBusTestLimits.TraceEmitBudget-1, emitted, "the root emit counts against the budget")
 		emitErr := waitForPluginRecord[model.EventBusError](t, th, eventPublisherID, "fanout_emit_error")
 		require.ErrorIs(t, &emitErr, model.ErrEventBudgetExhausted)
-		assert.Positive(t, metrics.count("IncrementPluginEventRefusal", "emit_budget"))
+		assert.Positive(t, metrics.count("IncrementPluginEventRefusal", eventPublisherID, "emit_budget"))
 	})
 
 	t.Run("an action handler cannot call another action with its call token", func(t *testing.T) {
@@ -638,7 +651,7 @@ func TestPluginEventBus(t *testing.T) {
 		_, called := readPluginRecord[model.ActionCall](t, th, eventPublisherID, "action_call_from-call-token")
 		assert.False(t, called)
 		waitForPluginRecord[model.ActionCall](t, th, eventPublisherID, "action_call_nested")
-		assert.Positive(t, metrics.count("IncrementPluginEventRefusal", "call_token"))
+		assert.Positive(t, metrics.count("IncrementPluginEventRefusal", eventPublisherID, "call_token"))
 	})
 
 	t.Run("a delivery cause allows a limited number of action calls", func(t *testing.T) {
@@ -649,7 +662,7 @@ func TestPluginEventBus(t *testing.T) {
 		}
 		_, err := subscriberAPI.ExecuteAction(createItem("limit", ""), cause)
 		require.ErrorIs(t, err, model.ErrActionCallLimitExceeded)
-		assert.Equal(t, 1, metrics.count("IncrementPluginEventRefusal", "call_limit"))
+		assert.Equal(t, 1, metrics.count("IncrementPluginEventRefusal", eventSubscriberID, "call_limit"))
 
 		_, err = subscriberAPI.ExecuteAction(createItem("limit", ""), deliveryCause(t, "call-limit-next", nil))
 		require.NoError(t, err, "each delivery has its own limit")
@@ -665,6 +678,16 @@ func TestPluginEventBus(t *testing.T) {
 		assert.Equal(t, th.BasicUser.Id, call.ActingUserID)
 		assert.Len(t, actOnBehalfAudits(), before+1)
 
+		actionAudits := audits.recordsFor(model.AuditEventPluginEventBusActionOnBehalf)
+		require.Len(t, actionAudits, 1, "an action run as the origin user is audited")
+		assert.Equal(t, model.AuditStatusSuccess, actionAudits[0][model.AuditKeyStatus])
+		assert.Equal(t, eventSubscriberID, auditParam(t, actionAudits[0], "caller_plugin_id"))
+		assert.Equal(t, eventPublisherID, auditParam(t, actionAudits[0], "target_plugin_id"))
+		assert.Equal(t, "create_item", auditParam(t, actionAudits[0], "action"))
+		assert.Equal(t, th.BasicUser.Id, auditParam(t, actionAudits[0], "acting_user_id"))
+		assert.Equal(t, call.TraceID, auditParam(t, actionAudits[0], "trace_id"))
+		assert.Equal(t, eventbus.ActionResultOK, auditParam(t, actionAudits[0], "result"))
+
 		user := th.CreateUser(t)
 		cause := deliveryCause(t, "gone-origin", &model.EmitOptions{OriginUserID: user.Id})
 		_, appErr := th.App.UpdateActive(th.Context, user, false)
@@ -673,6 +696,7 @@ func TestPluginEventBus(t *testing.T) {
 		require.ErrorIs(t, err, model.ErrActingUserInvalid, "an origin user deactivated mid-chain can't be acted as")
 		require.ErrorIs(t, emitItem(t, "gone-origin-again", &model.EmitOptions{OriginUserID: user.Id}), model.ErrActingUserInvalid)
 		assert.Len(t, actOnBehalfAudits(), before+2, "only chains that start are audited")
+		assert.Len(t, audits.recordsFor(model.AuditEventPluginEventBusActionOnBehalf), 1, "a refused action call is not audited")
 	})
 
 	t.Run("an expired cause is refused", func(t *testing.T) {
@@ -710,7 +734,7 @@ func TestPluginEventBus(t *testing.T) {
 			emit(t, "fill")
 			emit(t, "overflow")
 			// A test paused past the delivery timeout reports the same drop as stuck.
-			drops := metrics.count("IncrementPluginEventDrop", itemEvent, "queue_full") + metrics.count("IncrementPluginEventDrop", itemEvent, "stuck")
+			drops := metrics.count("IncrementPluginEventDrop", eventSubscriberID, itemEvent, "queue_full") + metrics.count("IncrementPluginEventDrop", eventSubscriberID, itemEvent, "stuck")
 			assert.Equal(t, 1, drops)
 
 			release(t, "busy")
@@ -720,17 +744,17 @@ func TestPluginEventBus(t *testing.T) {
 		})
 
 		t.Run("a call past its timeout pauses the subscriber until it returns", func(t *testing.T) {
-			timeoutsBefore := metrics.count("IncrementPluginEventTimeout", eventSubscriberID)
-			stuckBefore := metrics.count("IncrementPluginEventDrop", itemEvent, "stuck")
+			timeoutsBefore := metrics.count("IncrementPluginEventTimeout", eventSubscriberID, itemEvent)
+			stuckBefore := metrics.count("IncrementPluginEventDrop", eventSubscriberID, itemEvent, "stuck")
 			emit(t, "slow")
 			waitForPluginRecord[model.EventDelivery](t, th, eventSubscriberID, "delivery_slow")
 			require.Eventually(t, func() bool {
-				return metrics.count("IncrementPluginEventTimeout", eventSubscriberID) > timeoutsBefore
+				return metrics.count("IncrementPluginEventTimeout", eventSubscriberID, itemEvent) > timeoutsBefore
 			}, 3*eventBusTestLimits.DeliveryTimeout, 20*time.Millisecond)
 
 			emit(t, "queued")
 			emit(t, "dropped")
-			assert.Equal(t, stuckBefore+1, metrics.count("IncrementPluginEventDrop", itemEvent, "stuck"))
+			assert.Equal(t, stuckBefore+1, metrics.count("IncrementPluginEventDrop", eventSubscriberID, itemEvent, "stuck"))
 			_, delivered := readPluginRecord[model.EventDelivery](t, th, eventSubscriberID, "delivery_queued")
 			assert.False(t, delivered, "the paused worker holds queued deliveries until the call returns")
 
@@ -742,9 +766,9 @@ func TestPluginEventBus(t *testing.T) {
 	})
 
 	t.Run("emits and deliveries are counted", func(t *testing.T) {
-		assert.Positive(t, metrics.count("IncrementPluginEventEmit", eventPublisherID))
-		assert.Positive(t, metrics.count("IncrementPluginEventDelivery", eventSubscriberID))
-		assert.Positive(t, metrics.count("IncrementPluginEventRefusal", "cause_required"))
+		assert.Positive(t, metrics.count("IncrementPluginEventEmit", eventPublisherID, itemEvent))
+		assert.Positive(t, metrics.count("IncrementPluginEventDelivery", eventSubscriberID, itemEvent))
+		assert.Positive(t, metrics.count("IncrementPluginEventRefusal", eventSubscriberID, "cause_required"))
 	})
 
 	t.Run("a bot ID rewritten in the caller's KV store is not trusted", func(t *testing.T) {
@@ -827,15 +851,30 @@ func TestPluginEventBus(t *testing.T) {
 			require.NoError(t, ping(), "emit %d", i+1)
 		}
 		require.ErrorIs(t, ping(), model.ErrEventRootRateLimited)
-		assert.Equal(t, 1, metrics.count("IncrementPluginEventRefusal", "root_rate"))
+		assert.Equal(t, 1, metrics.count("IncrementPluginEventRefusal", eventSubscriberID, "root_rate"))
 		require.NoError(t, emitItem(t, "another-publisher", nil), "each publisher has its own limit")
 
 		clock.advance(time.Duration(float64(time.Second) / eventBusTestLimits.RootRate))
 		require.NoError(t, ping(), "the limit refills over time")
 		require.ErrorIs(t, ping(), model.ErrEventRootRateLimited)
 	})
-}
 
+	t.Run("the support packet carries the bus diagnostics", func(t *testing.T) {
+		file, err := th.App.getSupportPacketPluginEventBus(th.Context)
+		require.NoError(t, err)
+		assert.Equal(t, "plugin_event_bus.yaml", file.Filename)
+
+		var diagnostics eventbus.Diagnostics
+		require.NoError(t, yaml.Unmarshal(file.Body, &diagnostics))
+		assert.True(t, diagnostics.Enabled)
+		assert.Equal(t, eventbus.PluginRegistrations{Groups: 1, Events: 1, Actions: 1}, diagnostics.Registrations[eventPublisherID])
+		assert.Positive(t, diagnostics.Subscribers[eventSubscriberID].Subscriptions)
+		require.NotEmpty(t, diagnostics.RecentRefusals)
+		last := diagnostics.RecentRefusals[len(diagnostics.RecentRefusals)-1]
+		assert.Equal(t, eventSubscriberID, last.PluginID)
+		assert.Equal(t, "root_rate", last.Limit)
+	})
+}
 func TestPluginEventBusDisabled(t *testing.T) {
 	mainHelper.Parallel(t)
 	th := setupEventBus(t, false)
